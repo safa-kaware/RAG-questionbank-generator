@@ -11,11 +11,11 @@ def _uses_prefixes() -> bool:
 async def embed_documents(texts: list[str]) -> list[list[float]]:
     if _uses_prefixes():
         texts = [f"search_document: {t}" for t in texts]
-    return await ollama_client.embed(texts)
+    return await ollama_client.embed(texts, task="document")
 
 
 async def embed_query(text: str) -> list[float]:
     if _uses_prefixes():
         text = f"search_query: {text}"
-    vectors = await ollama_client.embed([text])
+    vectors = await ollama_client.embed([text], task="query")
     return vectors[0]

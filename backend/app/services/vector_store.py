@@ -1,14 +1,12 @@
-"""ChromaDB vector storage (persistent, local)."""
+"""Vector storage: ChromaDB (local default) or SQLite + numpy (lightweight cloud mode)."""
 
 import asyncio
 import logging
 import re
 from typing import Any
 
-import chromadb
-from chromadb.config import Settings as ChromaSettings
-
 from app.config import get_settings
+from app.services import sqlite_vectors
 from app.services.chunker import Chunk
 
 logger = logging.getLogger("documind.vectors")
@@ -21,13 +19,21 @@ class VectorStoreError(Exception):
     status_code = 500
 
 
+def _use_sqlite() -> bool:
+    return get_settings().vector_backend.strip().lower() == "sqlite"
+
+
 def _slug(name: str) -> str:
     return re.sub(r"[^a-zA-Z0-9]+", "_", name).strip("_").lower()
 
 
+# ------------------------------------------------------------- ChromaDB
 def _get_client():
     global _client
     if _client is None:
+        import chromadb  # imported lazily: not installed in the lightweight cloud build
+        from chromadb.config import Settings as ChromaSettings
+
         s = get_settings()
         s.ensure_dirs()
         _client = chromadb.PersistentClient(
@@ -79,7 +85,6 @@ async def _run(func, *args):
         raise VectorStoreError(_friendly(exc))
 
 
-# ------------------------------------------------------------ sync work
 def _add_sync(doc_id: int, doc_name: str, chunks: list[Chunk], vectors: list[list[float]]):
     col = _get_collection()
     step = 100
@@ -169,20 +174,24 @@ def _get_chunks_sync(doc_ids: list[int] | None, section: str | None, limit: int)
 async def add_chunks(
     doc_id: int, doc_name: str, chunks: list[Chunk], vectors: list[list[float]]
 ) -> None:
-    await _run(_add_sync, doc_id, doc_name, chunks, vectors)
+    func = sqlite_vectors.add if _use_sqlite() else _add_sync
+    await _run(func, doc_id, doc_name, chunks, vectors)
 
 
 async def delete_document(doc_id: int) -> None:
-    await _run(_delete_sync, doc_id)
+    func = sqlite_vectors.delete if _use_sqlite() else _delete_sync
+    await _run(func, doc_id)
 
 
 async def query(
     embedding: list[float], doc_ids: list[int] | None, top_k: int
 ) -> list[dict[str, Any]]:
-    return await _run(_query_sync, embedding, doc_ids, top_k)
+    func = sqlite_vectors.query if _use_sqlite() else _query_sync
+    return await _run(func, embedding, doc_ids, top_k)
 
 
 async def get_chunks(
     doc_ids: list[int] | None, section: str | None = None, limit: int = 200
 ) -> list[dict[str, Any]]:
-    return await _run(_get_chunks_sync, doc_ids, section, limit)
+    func = sqlite_vectors.get_chunks if _use_sqlite() else _get_chunks_sync
+    return await _run(func, doc_ids, section, limit)

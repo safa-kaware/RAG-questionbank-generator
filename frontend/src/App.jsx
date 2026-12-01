@@ -1,5 +1,6 @@
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { ToastProvider } from "./components/Toast";
+import Gate from "./components/Gate";
 import Layout from "./components/Layout";
 import Dashboard from "./pages/Dashboard";
 import Assistant from "./pages/Assistant";
@@ -15,23 +16,25 @@ import SettingsPage from "./pages/SettingsPage";
 export default function App() {
   return (
     <BrowserRouter>
-      <ToastProvider>
-        <Routes>
-          <Route element={<Layout />}>
-            <Route index element={<Dashboard />} />
-            <Route path="assistant" element={<Assistant />} />
-            <Route path="question-bank" element={<QuestionBank />} />
-            <Route path="documents" element={<Documents />} />
-            <Route path="quizzes" element={<Quizzes />} />
-            <Route path="quizzes/:id" element={<QuizPlayer />} />
-            <Route path="attempts/:id" element={<AttemptView />} />
-            <Route path="flashcards" element={<Flashcards />} />
-            <Route path="history" element={<HistoryPage />} />
-            <Route path="settings" element={<SettingsPage />} />
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Route>
-        </Routes>
-      </ToastProvider>
+      <Gate>
+        <ToastProvider>
+          <Routes>
+            <Route element={<Layout />}>
+              <Route index element={<Dashboard />} />
+              <Route path="assistant" element={<Assistant />} />
+              <Route path="question-bank" element={<QuestionBank />} />
+              <Route path="documents" element={<Documents />} />
+              <Route path="quizzes" element={<Quizzes />} />
+              <Route path="quizzes/:id" element={<QuizPlayer />} />
+              <Route path="attempts/:id" element={<AttemptView />} />
+              <Route path="flashcards" element={<Flashcards />} />
+              <Route path="history" element={<HistoryPage />} />
+              <Route path="settings" element={<SettingsPage />} />
+              <Route path="*" element={<Navigate to="/" replace />} />
+            </Route>
+          </Routes>
+        </ToastProvider>
+      </Gate>
     </BrowserRouter>
   );
 }

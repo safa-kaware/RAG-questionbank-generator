@@ -52,16 +52,20 @@ class LLMModelUpdate(BaseModel):
 
 @router.put("/settings/llm-model")
 async def update_llm_model(body: LLMModelUpdate):
-    """Switch the LLM at runtime (must already be installed in Ollama)."""
+    """Switch the language model at runtime."""
     name = body.llm_model.strip()
-    status = await ollama_client.get_status()
-    if not status["running"]:
-        raise OllamaUnavailableError(status["error"] or "Ollama is not running.")
-    if not ollama_client.has_model(status["installed_models"], name):
-        raise HTTPException(
-            status_code=400,
-            detail=f"Model '{name}' is not installed. Run: ollama pull {name}",
-        )
-    get_settings().llm_model = name
+    s = get_settings()
+
+    if s.llm_provider.strip().lower() == "ollama":
+        status = await ollama_client.get_status()
+        if not status["running"]:
+            raise OllamaUnavailableError(status["error"] or "Ollama is not running.")
+        if not ollama_client.has_model(status["installed_models"], name):
+            raise HTTPException(
+                status_code=400,
+                detail=f"Model '{name}' is not installed. Run: ollama pull {name}",
+            )
+
+    s.llm_model = name
     database.set_setting("llm_model", name)
     return {"llm_model": name}

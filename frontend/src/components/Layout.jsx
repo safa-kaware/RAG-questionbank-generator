@@ -28,7 +28,7 @@ const NAV = [
   { to: "/settings", label: "Settings", icon: Settings },
 ];
 
-function OllamaStatus() {
+function AiStatus() {
   const [s, setS] = useState(null);
 
   useEffect(() => {
@@ -49,18 +49,21 @@ function OllamaStatus() {
     };
   }, []);
 
+  const cloud = s && s.provider === "gemini";
+  const name = cloud ? "Gemini API" : "Ollama";
+
   let dot = "bg-slate-300";
-  let text = "Checking Ollama…";
+  let text = "Checking AI status…";
   if (s) {
     if (s.running && s.llm_available && s.embed_available) {
       dot = "bg-emerald-500";
-      text = `Ollama ready · ${s.llm_model}`;
+      text = `${name} ready · ${s.llm_model}`;
     } else if (s.running) {
       dot = "bg-amber-500";
-      text = "Ollama: model missing";
+      text = `${name}: model missing`;
     } else {
       dot = "bg-rose-500";
-      text = s.error === "Backend offline" ? "Backend offline" : "Ollama not running";
+      text = s.error === "Backend offline" ? "Backend offline" : `${name} not reachable`;
     }
   }
   return (
@@ -128,7 +131,7 @@ export default function Layout() {
         </nav>
 
         <div className="p-3">
-          <OllamaStatus />
+          <AiStatus />
         </div>
       </aside>
 
