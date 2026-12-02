@@ -62,14 +62,16 @@ export default function SettingsPage() {
     }
   };
 
-  const ollama = data?.ollama;
-  const chatModels = (ollama?.installed_models || []).filter((m) => !m.toLowerCase().includes("embed"));
+  const ai = data?.ollama;
+  const cloud = ai?.provider === "groq";
+  const providerName = cloud ? "Groq" : "Ollama";
+  const chatModels = (ai?.installed_models || []).filter((m) => !m.toLowerCase().includes("embed"));
 
   return (
     <div>
       <PageHeader
         title="Settings"
-        subtitle="Local AI connection and model configuration."
+        subtitle="AI connection and model configuration."
         actions={
           <button className="btn-secondary" onClick={load} disabled={refreshing}>
             {refreshing ? <Spinner /> : <RefreshCw className="h-4 w-4" />} Refresh status
@@ -85,35 +87,43 @@ export default function SettingsPage() {
           <div className="card p-5">
             <div className="mb-3 flex items-center gap-2">
               <Cpu className="h-5 w-5 text-indigo-600" />
-              <h3 className="font-semibold text-slate-900">Ollama connection</h3>
+              <h3 className="font-semibold text-slate-900">{providerName} connection</h3>
             </div>
-            <Row label="Status" value={<Pill ok={ollama.running}>{ollama.running ? "Running" : "Not running"}</Pill>} />
-            <Row label="Server URL" value={ollama.base_url} />
-            <Row label="Version" value={ollama.version || "—"} />
+            <Row label="Provider" value={cloud ? "Groq (cloud, free tier)" : "Ollama (local)"} />
+            <Row label="Status" value={<Pill ok={ai.running}>{ai.running ? "Connected" : "Not connected"}</Pill>} />
+            <Row label={cloud ? "Service" : "Server URL"} value={ai.base_url} />
+            {!cloud && <Row label="Version" value={ai.version || "—"} />}
             <Row
-              label="LLM"
+              label="Language model"
               value={
                 <span className="flex items-center gap-2">
-                  {ollama.llm_model} <Pill ok={ollama.llm_available}>{ollama.llm_available ? "installed" : "missing"}</Pill>
+                  {ai.llm_model} <Pill ok={ai.llm_available}>{ai.llm_available ? "available" : "missing"}</Pill>
                 </span>
               }
             />
             <Row
-              label="Embedding model"
+              label={cloud ? "Retrieval" : "Embedding model"}
               value={
-                <span className="flex items-center gap-2">
-                  {ollama.embed_model} <Pill ok={ollama.embed_available}>{ollama.embed_available ? "installed" : "missing"}</Pill>
-                </span>
+                cloud ? (
+                  <span className="flex items-center gap-2">
+                    Keyword search <Pill ok>built in</Pill>
+                  </span>
+                ) : (
+                  <span className="flex items-center gap-2">
+                    {ai.embed_model}{" "}
+                    <Pill ok={ai.embed_available}>{ai.embed_available ? "installed" : "missing"}</Pill>
+                  </span>
+                )
               }
             />
-            {ollama.error && <p className="mt-3 rounded-xl bg-amber-50 p-3 text-sm text-amber-800">{ollama.error}</p>}
+            {ai.error && <p className="mt-3 rounded-xl bg-amber-50 p-3 text-sm text-amber-800">{ai.error}</p>}
           </div>
 
           <div className="card p-5">
             <h3 className="mb-3 font-semibold text-slate-900">Model configuration</h3>
             <label className="label">Language model</label>
             <div className="flex gap-2">
-              <select className="input" value={choice} onChange={(e) => setChoice(e.target.value)} disabled={!ollama.running}>
+              <select className="input" value={choice} onChange={(e) => setChoice(e.target.value)} disabled={!ai.running}>
                 {!chatModels.includes(choice) && choice && <option value={choice}>{choice}</option>}
                 {chatModels.map((m) => (
                   <option key={m} value={m}>
@@ -121,17 +131,26 @@ export default function SettingsPage() {
                   </option>
                 ))}
               </select>
-              <button className="btn-primary" onClick={apply} disabled={applying || !ollama.running || choice === ollama.llm_model}>
+              <button className="btn-primary" onClick={apply} disabled={applying || !ai.running || choice === ai.llm_model}>
                 {applying && <Spinner />} Apply
               </button>
             </div>
             <p className="mt-2 text-xs text-slate-400">
-              Install more models with <code className="rounded bg-slate-100 px-1">ollama pull &lt;name&gt;</code>. The
-              embedding model is set in <code className="rounded bg-slate-100 px-1">backend/.env</code>; if you change it,
-              reprocess your documents.
+              {cloud ? (
+                <>
+                  The 8B model has the highest free daily allowance. Larger models write better answers but run out of
+                  free requests sooner.
+                </>
+              ) : (
+                <>
+                  Install more models with <code className="rounded bg-slate-100 px-1">ollama pull &lt;name&gt;</code>.
+                  The embedding model is set in <code className="rounded bg-slate-100 px-1">backend/.env</code>; if you
+                  change it, reprocess your documents.
+                </>
+              )}
             </p>
             <div className="mt-4">
-              <Row label="Context window" value={`${data.config.llm_num_ctx} tokens`} />
+              {!cloud && <Row label="Context window" value={`${data.config.llm_num_ctx} tokens`} />}
               <Row label="Temperature" value={data.config.llm_temperature} />
               <Row label="Chunk size / overlap" value={`${data.config.chunk_size} / ${data.config.chunk_overlap}`} />
               <Row label="Chunks retrieved per question" value={data.config.top_k} />
@@ -143,8 +162,18 @@ export default function SettingsPage() {
             <h3 className="mb-3 font-semibold text-slate-900">Application</h3>
             <Row label="Name" value={data.app.name} />
             <Row label="Version" value={data.app.version} />
-            <Row label="Stack" value="React · FastAPI · Ollama · ChromaDB · SQLite" />
-            <Row label="Privacy" value="Runs fully on your computer. Documents never leave your machine." />
+            <Row
+              label="Stack"
+              value={cloud ? "React · FastAPI · Groq · SQLite" : "React · FastAPI · Ollama · ChromaDB · SQLite"}
+            />
+            <Row
+              label="Privacy"
+              value={
+                cloud
+                  ? "Cloud demo: document text is sent to Groq to generate answers."
+                  : "Runs fully on your computer. Documents never leave your machine."
+              }
+            />
           </div>
         </div>
       )}

@@ -1,4 +1,4 @@
-"""Vector storage: ChromaDB (local default) or SQLite + numpy (lightweight cloud mode)."""
+"""Vector storage: ChromaDB (local default) or SQLite (lightweight cloud mode)."""
 
 import asyncio
 import logging
@@ -20,7 +20,8 @@ class VectorStoreError(Exception):
 
 
 def _use_sqlite() -> bool:
-    return get_settings().vector_backend.strip().lower() == "sqlite"
+    s = get_settings()
+    return s.vector_backend.strip().lower() == "sqlite" or s.embed_mode == "keyword"
 
 
 def _slug(name: str) -> str:
@@ -184,10 +185,14 @@ async def delete_document(doc_id: int) -> None:
 
 
 async def query(
-    embedding: list[float], doc_ids: list[int] | None, top_k: int
+    embedding: list[float],
+    doc_ids: list[int] | None,
+    top_k: int,
+    query_text: str = "",
 ) -> list[dict[str, Any]]:
-    func = sqlite_vectors.query if _use_sqlite() else _query_sync
-    return await _run(func, embedding, doc_ids, top_k)
+    if _use_sqlite():
+        return await _run(sqlite_vectors.query, embedding, doc_ids, top_k, query_text)
+    return await _run(_query_sync, embedding, doc_ids, top_k)
 
 
 async def get_chunks(

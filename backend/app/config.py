@@ -16,25 +16,30 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    # AI provider: "ollama" (local, default) or "gemini" (free cloud API for the public demo)
+    # AI provider: "ollama" (local, default) or "groq" (free cloud API for the public demo)
     llm_provider: str = "ollama"
-    gemini_api_key: str = ""
-    gemini_embed_dims: int = 768
+    groq_api_key: str = ""
+    groq_base_url: str = "https://api.groq.com/openai/v1"
 
-    # Vector storage: "chroma" (local, default) or "sqlite" (lightweight, for the free cloud demo)
+    # Retrieval mode: "" = automatic (ollama -> semantic embeddings, groq -> keyword search),
+    # or force "ollama" / "keyword"
+    embed_provider: str = ""
+
+    # Vector storage: "chroma" (local, default) or "sqlite" (lightweight, for the free cloud demo).
+    # Keyword retrieval always uses sqlite.
     vector_backend: str = "chroma"
 
     # Public demo options
     seed_sample: bool = False  # load a sample document whenever the database is empty
     access_password: str = ""  # if set, the API requires this key in the X-Access-Key header
 
-    # Ollama
+    # Models. With provider=groq, llm_model is the Groq model id.
     ollama_base_url: str = "http://localhost:11434"
-    llm_model: str = "qwen2.5:3b"  # with provider=gemini this is the Gemini model id
-    embed_model: str = "nomic-embed-text"  # with provider=gemini this is the Gemini embedding model id
+    llm_model: str = "qwen2.5:3b"
+    embed_model: str = "nomic-embed-text"
     llm_num_ctx: int = 4096
     llm_temperature: float = 0.2
-    llm_keep_alive: str = "30m"  # how long models stay loaded after use
+    llm_keep_alive: str = "30m"  # how long Ollama models stay loaded after use
     embed_on_cpu: bool = True  # keeps GPU memory free for the LLM
     ollama_timeout_seconds: int = 300
 
@@ -45,12 +50,20 @@ class Settings(BaseSettings):
 
     # Retrieval / chat
     top_k: int = 5
-    max_distance: float = 0.60  # lower = stricter relevance (cosine distance)
+    max_distance: float = 0.60  # lower = stricter relevance
     history_messages: int = 6
     max_context_chars: int = 5000
 
     # CORS (comma-separated list of allowed website origins)
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+
+    @property
+    def embed_mode(self) -> str:
+        """How documents are searched: 'ollama' (semantic embeddings) or 'keyword'."""
+        explicit = self.embed_provider.strip().lower()
+        if explicit in ("ollama", "keyword"):
+            return explicit
+        return "keyword" if self.llm_provider.strip().lower() == "groq" else "ollama"
 
     @property
     def upload_dir(self) -> Path:

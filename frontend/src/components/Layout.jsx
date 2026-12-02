@@ -49,8 +49,7 @@ function AiStatus() {
     };
   }, []);
 
-  const cloud = s && s.provider === "gemini";
-  const name = cloud ? "Gemini API" : "Ollama";
+  const name = s && s.provider === "groq" ? "Groq" : "Ollama";
 
   let dot = "bg-slate-300";
   let text = "Checking AI status…";

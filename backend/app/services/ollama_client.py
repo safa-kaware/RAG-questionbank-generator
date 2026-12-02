@@ -1,4 +1,4 @@
-"""Client for the AI provider: local Ollama (default) or the free Gemini API.
+"""Client for the AI provider: local Ollama (default) or the free Groq API.
 
 The module keeps its original name so the rest of the app (RAG, question
 generation, document processing) does not need to change.
@@ -6,7 +6,7 @@ generation, document processing) does not need to change.
 
 import asyncio
 import logging
-import math
+import re
 from typing import Any
 
 import httpx
@@ -15,7 +15,8 @@ from app.config import get_settings
 
 logger = logging.getLogger("documind.ollama")
 
-GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta"
+# Reasoning models (e.g. openai/gpt-oss-*) spend part of the output budget on hidden thinking.
+GROQ_REASONING_HEADROOM = 1000
 
 
 class OllamaError(Exception):
@@ -36,8 +37,8 @@ class ProviderRateLimitError(OllamaError):
     status_code = 429
 
 
-def _use_gemini() -> bool:
-    return get_settings().llm_provider.strip().lower() == "gemini"
+def _use_groq() -> bool:
+    return get_settings().llm_provider.strip().lower() == "groq"
 
 
 def has_model(installed: list[str], wanted: str) -> bool:
@@ -195,8 +196,17 @@ async def _ollama_chat(
     return content.strip()
 
 
-# ====================================================================== Gemini
-async def _gemini_request(
+# ======================================================================== Groq
+_NON_CHAT_MARKERS = ("whisper", "guard", "tts", "embed", "playai", "orpheus", "transcribe")
+_REASONING_MARKERS = ("gpt-oss", "qwen3", "qwq", "deepseek-r1")
+
+
+def _is_reasoning_model(name: str) -> bool:
+    lowered = name.lower()
+    return any(marker in lowered for marker in _REASONING_MARKERS)
+
+
+async def _groq_request(
     method: str,
     path: str,
     *,
@@ -205,172 +215,190 @@ async def _gemini_request(
     model: str | None = None,
 ) -> dict[str, Any]:
     s = get_settings()
-    if not s.gemini_api_key:
+    if not s.groq_api_key:
         raise OllamaUnavailableError(
-            "GEMINI_API_KEY is not set. Create a free key at aistudio.google.com and add it "
+            "GROQ_API_KEY is not set. Create a free key at console.groq.com and add it "
             "to the server's environment variables."
         )
 
-    delays = [0, 5, 15]  # retry briefly on rate limits / temporary overload
+    base = s.groq_base_url.rstrip("/")
+    headers = {
+        "Authorization": f"Bearer {s.groq_api_key}",
+        "Content-Type": "application/json",
+        "User-Agent": "DocuMindAI/1.0",
+    }
+    attempts = 3
     response: httpx.Response | None = None
-    for attempt, delay in enumerate(delays):
-        if delay:
-            await asyncio.sleep(delay)
+    wait_hint = 0.0
+    for attempt in range(attempts):
         try:
             async with httpx.AsyncClient(
                 timeout=httpx.Timeout(timeout or s.ollama_timeout_seconds, connect=10.0)
             ) as client:
-                response = await client.request(
-                    method,
-                    GEMINI_BASE + path,
-                    json=json,
-                    headers={"x-goog-api-key": s.gemini_api_key},
-                )
+                response = await client.request(method, base + path, json=json, headers=headers)
         except httpx.TimeoutException:
             raise OllamaError("The AI provider took too long to respond. Please try again.")
         except httpx.HTTPError as exc:
-            raise OllamaUnavailableError(f"Cannot reach the Gemini API: {exc}")
-        if response.status_code in (429, 503) and attempt < len(delays) - 1:
+            raise OllamaUnavailableError(f"Cannot reach the Groq API: {exc}")
+
+        if response.status_code in (429, 503) and attempt < attempts - 1:
+            try:
+                wait_hint = float(response.headers.get("retry-after", ""))
+            except ValueError:
+                wait_hint = 3.0 * (attempt + 1)
+            await asyncio.sleep(min(max(wait_hint, 1.0), 25.0))
             continue
         break
 
     assert response is not None
-    if response.status_code == 429:
-        raise ProviderRateLimitError(
-            "The free Gemini quota is used up for now. Wait a minute and try again "
-            "(if the daily limit was reached, try again tomorrow)."
-        )
-    if response.status_code == 404:
-        raise OllamaModelMissingError(
-            f"Gemini model '{model or 'requested'}' was not found. "
-            "Check LLM_MODEL / EMBED_MODEL in the server settings."
-        )
-    if response.status_code >= 400:
+    status = response.status_code
+    if status == 429:
         try:
-            detail = (response.json().get("error") or {}).get("message", response.text)
+            wait_hint = float(response.headers.get("retry-after", ""))
         except ValueError:
-            detail = response.text
-        raise OllamaError(f"Gemini API error ({response.status_code}): {detail}")
+            wait_hint = 0.0
+        wait_text = (
+            f" Please wait about {int(wait_hint) + 1} seconds and try again."
+            if wait_hint
+            else " Please wait a minute and try again."
+        )
+        raise ProviderRateLimitError(
+            "The free Groq limit was reached for now." + wait_text
+            + " (Daily limits reset every 24 hours, and each model has its own limit, "
+            "so you can switch models in Settings.)"
+        )
+    if status == 401:
+        raise OllamaError("The Groq API key was rejected. Check GROQ_API_KEY in the server settings.")
+    if status == 413:
+        raise OllamaError("That request is too large for the free Groq limits. Try a shorter question.")
+
+    if status >= 400:
+        error: dict[str, Any] = {}
+        try:
+            error = (response.json().get("error") or {}) or {}
+        except ValueError:
+            pass
+        # JSON mode rejects invalid/truncated JSON but returns what was written: keep it.
+        if error.get("code") == "json_validate_failed" and error.get("failed_generation"):
+            return {"_failed_generation": error["failed_generation"]}
+        if status == 404 or error.get("code") in ("model_not_found", "model_decommissioned"):
+            raise OllamaModelMissingError(
+                f"Groq model '{model or 'requested'}' is not available. "
+                "Choose another model in Settings or change LLM_MODEL."
+            )
+        detail = error.get("message") or response.text
+        raise OllamaError(f"Groq API error ({status}): {detail}")
+
     try:
         return response.json()
     except ValueError:
-        raise OllamaError("The Gemini API returned an unreadable response.")
+        raise OllamaError("The Groq API returned an unreadable response.")
 
 
-async def _gemini_status() -> dict[str, Any]:
+async def _groq_status() -> dict[str, Any]:
     s = get_settings()
+    keyword = s.embed_mode == "keyword"
     status: dict[str, Any] = {
-        "provider": "gemini",
+        "provider": "groq",
         "running": False,
-        "base_url": "Google Gemini API (free tier)",
+        "base_url": "Groq cloud API (free tier)",
         "version": None,
         "llm_model": s.llm_model,
-        "embed_model": s.embed_model,
+        "embed_model": "keyword search" if keyword else s.embed_model,
         "llm_available": False,
-        "embed_available": False,
+        "embed_available": keyword,
         "installed_models": [],
         "error": None,
     }
     try:
-        await _gemini_request("GET", "/models?pageSize=1", timeout=15)
+        data = await _groq_request("GET", "/models", timeout=15)
     except OllamaError as exc:
         status["error"] = str(exc)
         return status
+
     status["running"] = True
-    status["llm_available"] = True
-    status["embed_available"] = True
+    ids = sorted(
+        m.get("id", "")
+        for m in data.get("data", [])
+        if m.get("id") and not any(x in m["id"].lower() for x in _NON_CHAT_MARKERS)
+    )
+    status["installed_models"] = ids
+    status["llm_available"] = s.llm_model in ids if ids else True
+    if not status["llm_available"]:
+        status["error"] = (
+            f"Model '{s.llm_model}' is not available on your Groq account. "
+            f"Available: {', '.join(ids)}"
+        )
     return status
 
 
-async def _gemini_embed(texts: list[str], task: str) -> list[list[float]]:
-    s = get_settings()
-    model = s.embed_model.removeprefix("models/")
-    task_type = "RETRIEVAL_QUERY" if task == "query" else "RETRIEVAL_DOCUMENT"
-    vectors: list[list[float]] = []
-    step = 50
-    for i in range(0, len(texts), step):
-        batch = texts[i : i + step]
-        body = {
-            "requests": [
-                {
-                    "model": f"models/{model}",
-                    "content": {"parts": [{"text": text}]},
-                    "taskType": task_type,
-                    "outputDimensionality": s.gemini_embed_dims,
-                }
-                for text in batch
-            ]
-        }
-        data = await _gemini_request(
-            "POST", f"/models/{model}:batchEmbedContents", json=body, model=model
-        )
-        items = data.get("embeddings") or []
-        if len(items) != len(batch):
-            raise OllamaError("The Gemini API returned an unexpected embedding response.")
-        for item in items:
-            values = item.get("values") or []
-            norm = math.sqrt(sum(v * v for v in values)) or 1.0
-            vectors.append([v / norm for v in values])
-    return vectors
+def _clean_reply(text: str) -> str:
+    """Remove <think>...</think> blocks that some reasoning models include in the reply."""
+    return re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL).strip()
 
 
-async def _gemini_chat(
-    messages: list[dict[str, str]], *, json_mode: bool, temperature: float | None
+async def _groq_chat(
+    messages: list[dict[str, str]],
+    *,
+    json_mode: bool,
+    temperature: float | None,
+    num_predict: int | None,
 ) -> str:
     s = get_settings()
-    model = s.llm_model.removeprefix("models/")
+    model = s.llm_model
+    reasoning = _is_reasoning_model(model)
 
-    system_parts = [m["content"] for m in messages if m["role"] == "system"]
-    contents: list[dict[str, Any]] = []
-    for m in messages:
-        if m["role"] == "system":
-            continue
-        role = "model" if m["role"] == "assistant" else "user"
-        if contents and contents[-1]["role"] == role:
-            contents[-1]["parts"][0]["text"] += "\n\n" + m["content"]
-        else:
-            contents.append({"role": role, "parts": [{"text": m["content"]}]})
-    while contents and contents[0]["role"] != "user":  # must start with a user turn
-        contents.pop(0)
-
-    generation: dict[str, Any] = {
-        "temperature": s.llm_temperature if temperature is None else temperature
+    body: dict[str, Any] = {
+        "model": model,
+        "messages": messages,
+        "temperature": s.llm_temperature if temperature is None else temperature,
+        "stream": False,
     }
+    if num_predict:
+        body["max_completion_tokens"] = num_predict + (GROQ_REASONING_HEADROOM if reasoning else 0)
     if json_mode:
-        generation["responseMimeType"] = "application/json"
-    # Note: no maxOutputTokens, so "thinking" models cannot cut the answer short.
-    body: dict[str, Any] = {"contents": contents, "generationConfig": generation}
-    if system_parts:
-        body["systemInstruction"] = {"parts": [{"text": "\n\n".join(system_parts)}]}
+        body["response_format"] = {"type": "json_object"}
+    if "gpt-oss" in model.lower():
+        body["reasoning_effort"] = "low"  # keeps answers fast and leaves room for the output
 
-    data = await _gemini_request(
-        "POST", f"/models/{model}:generateContent", json=body, model=model
-    )
-    candidates = data.get("candidates") or []
-    if not candidates:
-        reason = (data.get("promptFeedback") or {}).get("blockReason")
+    try:
+        data = await _groq_request("POST", "/chat/completions", json=body, model=model)
+    except OllamaError as exc:
+        # If the model rejects the reasoning setting, retry once without it.
+        if "reasoning_effort" in body and "reasoning" in str(exc).lower():
+            body.pop("reasoning_effort")
+            data = await _groq_request("POST", "/chat/completions", json=body, model=model)
+        else:
+            raise
+
+    if "_failed_generation" in data:
+        return _clean_reply(str(data["_failed_generation"]))
+    choices = data.get("choices") or []
+    if not choices:
+        raise OllamaError("The AI provider returned no answer.")
+    content = _clean_reply(((choices[0].get("message") or {}).get("content")) or "")
+    if not content and choices[0].get("finish_reason") == "length":
         raise OllamaError(
-            "The AI provider returned no answer" + (f" (blocked: {reason})." if reason else ".")
+            "The model ran out of output space before answering. Please try again "
+            "or ask for fewer questions at once."
         )
-    parts = (candidates[0].get("content") or {}).get("parts") or []
-    text = "".join(p.get("text", "") for p in parts if not p.get("thought"))
-    return text.strip()
+    return content
 
 
 # ============================================================ public interface
 async def get_status() -> dict[str, Any]:
     """Never raises. Reports whether the AI provider and models are ready."""
-    if _use_gemini():
-        return await _gemini_status()
+    if _use_groq():
+        return await _groq_status()
     return await _ollama_status()
 
 
 async def embed(texts: list[str], task: str = "document") -> list[list[float]]:
-    """Return one embedding vector per input text. task: 'document' or 'query'."""
+    """Return one embedding vector per input text (empty vectors in keyword mode)."""
     if not texts:
         return []
-    if _use_gemini():
-        return await _gemini_embed(texts, task)
+    if get_settings().embed_mode == "keyword":
+        return [[] for _ in texts]
     return await _ollama_embed(texts)
 
 
@@ -382,8 +410,10 @@ async def chat(
     num_predict: int | None = None,
 ) -> str:
     """Send chat messages to the language model and return the reply text."""
-    if _use_gemini():
-        return await _gemini_chat(messages, json_mode=json_mode, temperature=temperature)
+    if _use_groq():
+        return await _groq_chat(
+            messages, json_mode=json_mode, temperature=temperature, num_predict=num_predict
+        )
     return await _ollama_chat(
         messages, json_mode=json_mode, temperature=temperature, num_predict=num_predict
     )

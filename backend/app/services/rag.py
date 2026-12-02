@@ -34,7 +34,7 @@ async def retrieve(
             query_text = f"{previous} {question}"
 
     vector = await embeddings.embed_query(query_text)
-    hits = await vector_store.query(vector, doc_ids, s.top_k)
+    hits = await vector_store.query(vector, doc_ids, s.top_k, query_text=query_text)
     return [h for h in hits if h["distance"] <= s.max_distance]
 
 
