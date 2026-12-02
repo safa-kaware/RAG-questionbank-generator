@@ -2,9 +2,8 @@
 
 An AI study assistant that turns your own notes (PDF, PPTX, DOCX, TXT) into **cited answers**, an **exam question bank**, **quizzes**, and **flashcards**, with analytics that show which topics you are weakest in.
 
-**Live demo:** https://YOUR-SITE.vercel.app (free hosting, so the first load may take about a minute while the server wakes up; access key available on request)
+**Live demo:** (https://frontend-emrc.vercel.app/) (free hosting, so the first load may take about a minute while the server wakes up; access key available on request)
 
-![Dashboard](docs/screenshots/dashboard.png)
 
 ## Two ways to run it
 
