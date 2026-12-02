@@ -10,7 +10,7 @@
 ![Ollama](https://img.shields.io/badge/Ollama-Local%20LLM-000000?style=for-the-badge)
 ![Groq](https://img.shields.io/badge/Groq-Cloud%20Demo-f55036?style=for-the-badge)
 
-**[🚀 Live Demo](https://YOUR-SITE.vercel.app)**
+**[🚀 Live Demo]([https://YOUR-SITE.vercel.app](https://frontend-emrc.vercel.app/))**
 
 <sub>The demo runs on free hosting, so the first load can take about a minute while the server wakes up.</sub>
 
